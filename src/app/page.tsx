@@ -96,8 +96,11 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   // Every read in one round trip, and every one of them allowed to fail on its own. A page that
   // put all seven in a bare Promise.all lost the whole screen whenever any single one timed out —
   // including the purely decorative "last updated". See src/lib/attempt.ts.
-  const watchlist = or(await attempt("home.watchlist", () => getMyWatchlist()), {});
-  const watchedIds = Object.keys(watchlist);
+  // MEASURED 2026-11-22: this used to be awaited HERE, on its own, before the batch below —
+  // a whole round trip to the database that nothing else was waiting for, paid by everybody
+  // including the great majority who follow no beers at all. Only the "watched" read needs
+  // it, so only the "watched" read waits for it; the other six start immediately.
+  const watchlistRead = attempt("home.watchlist", () => getMyWatchlist());
 
   const [catalogue, mineRead, moreRead, groupsRead, settingsRead, freshnessRead, watchedRead] = await Promise.all([
     attempt("catalogue", async () => ({ beers: await getBeers(), stores: await getStores() })),
@@ -109,10 +112,13 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     // Beers they follow (0037) are in neither of the two reads above: not favourites,
     // and not necessarily among the best savings anywhere. Skipped entirely when
     // nobody is followed, which is most people.
-    watchedIds.length > 0
-      ? attempt("home.watched", () => getOffers({ beerIds: watchedIds, packsOnly: true }))
-      : null,
+    (async () => {
+      const ids = Object.keys(or(await watchlistRead, {}));
+      return ids.length > 0 ? attempt("home.watched", () => getOffers({ beerIds: ids, packsOnly: true })) : null;
+    })(),
   ]);
+
+  const watchlist = or(await watchlistRead, {});
 
   const { beers: allBeers, stores: allStores } = or(catalogue, { beers: [], stores: [] });
   const mineAll = or(mineRead, []);

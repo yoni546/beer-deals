@@ -150,10 +150,11 @@ describe("a navigation that stops answering", () => {
    * navigation simply had not finished.
    */
   it("gives up after ten seconds and shows the offline page, instead of waiting for ever", async () => {
+    let lastInit: { signal?: AbortSignal } | undefined;
     vi.useFakeTimers();
     try {
       // A network that never answers and never fails: the case that hung.
-      const hung = vi.fn(() => new Promise<Response>(() => {}));
+      const hung = vi.fn((_input: unknown, init?: { signal?: AbortSignal }) => { lastInit = init; return new Promise<Response>(() => {}); });
       vi.stubGlobal("fetch", hung);
       const { navigate } = boot();
 
@@ -170,7 +171,7 @@ describe("a navigation that stops answering", () => {
       expect(await response.text()).toContain("אין חיבור");
 
       // The hung request is dropped rather than left running behind a response nobody sees.
-      expect(hung.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(lastInit?.signal?.aborted).toBe(true);
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();
