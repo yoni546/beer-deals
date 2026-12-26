@@ -153,7 +153,14 @@ describe("a navigation that stops answering", () => {
     vi.useFakeTimers();
     try {
       // A network that never answers and never fails: the case that hung.
-      const hung = vi.fn(() => new Promise<Response>(() => {}));
+      //
+      // Typed with the arguments `fetch` is really given, because the assertion at the end
+      // of this test reads the second one. Declared bare, the mock's call tuple is `[]` and
+      // `calls[0][1]` does not typecheck -- which is how it stopped `tsc` rather than
+      // failing honestly as a test.
+      const hung = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+        () => new Promise<Response>(() => {}),
+      );
       vi.stubGlobal("fetch", hung);
       const { navigate } = boot();
 
@@ -170,7 +177,11 @@ describe("a navigation that stops answering", () => {
       expect(await response.text()).toContain("אין חיבור");
 
       // The hung request is dropped rather than left running behind a response nobody sees.
-      expect(hung.mock.calls[0][1].signal.aborted).toBe(true);
+      // `init` is optional on `fetch` and the service worker calls it both ways, so this
+      // reads it as optional and still fails -- on `undefined` -- if the call never happened
+      // or carried no signal.
+      const [, init] = hung.mock.calls[0] ?? [];
+      expect(init?.signal?.aborted, "the hung request was aborted").toBe(true);
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();
