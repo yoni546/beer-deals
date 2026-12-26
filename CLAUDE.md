@@ -81,11 +81,16 @@ always shares the production address, https://beer-deals.vercel.app.
   `src/design/`, `src/components/ui/`); no ad-hoc hex values, no emoji as icons.
   Before a UI pull request run `./.claude/skills/impeccable/scripts/impeccable detect --json src`
   (it must print `[]`).
-- **PERMANENT PRODUCT RULE: favourite #1 is the app.** The theme is chosen only by
-  `getThemeForBeer(favourite #1)`: its bottle on the counter and its palette. Never add a theme
-  picker, a manual override, an in-app light/dark switch, or any stored theme preference
-  (`tests/design.test.ts` and `tests/e2e/favourite-one.spec.ts` fail if one appears). Beer
-  identities are data in `src/design/themes.ts`, not forked components or per-beer stylesheets.
+- **PERMANENT PRODUCT RULE: favourite #1 is the app.** The colours are chosen only by
+  `getThemeForBeer(favourite #1)`: its bottle on the counter and its palette. Never add a way to
+  pick which beer dresses the app — no beer-look picker, no manual override, no stored per-beer
+  theme preference (`tests/design.test.ts` and `tests/e2e/favourite-one.spec.ts` fail if one
+  appears). Beer identities are data in `src/design/themes.ts`, not forked components or
+  per-beer stylesheets.
+  **Light or dark is the one thing a person may pick** (0.44.0): Settings → מראה offers
+  `לפי הטלפון · בהיר · כהה`, kept in a cookie so the server gets the first paint right. It
+  selects between favourite #1's two generated modes and changes nothing else — see DESIGN.md,
+  "Light and dark". Until that release the phone decided and this rule forbade the choice.
 - Bottle photos only with provenance, through `scripts/fetch-bottles.mjs` → `scripts/prepare-bottle.mjs`
   (real product photos, shown as photographed; the owner allowed public product photography on
   2026-09-29). Never redraw or alter label art; never a raw white-background photo.
