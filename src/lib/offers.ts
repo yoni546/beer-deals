@@ -217,6 +217,33 @@ const getTopPackOffers = cachedFeed("top-pack-offers", async (hide: boolean): Pr
 /** The order "more deals" uses (best verified saving first), for merging two partial lists. */
 const byValue = (a: Offer, b: Offer) => (b.value_pct ?? -1) - (a.value_pct ?? -1);
 
+/**
+ * A set of beers' offers: the catalogue half by SKU, the legacy half by beer.
+ *
+ * Read cookie-less and cached like the other feeds, because that is what it is — nothing
+ * here depends on who is asking, only on which beers were asked about. The arguments ARE
+ * the cache key, so both lists arrive sorted: the same four favourites in a different order
+ * must not be a different entry.
+ */
+const readOffersForBeers = cachedFeed(
+  "offers-for-beers",
+  async (skuIds: string[], beerIds: string[], hide: boolean, packsOnly: boolean): Promise<Offer[]> => {
+    const shape = () => {
+      let query = publicReader().from("offers_feed").select("*");
+      if (hide) query = query.eq("is_sample", false);
+      if (packsOnly) query = query.or("pack_quantity.gte.2,pack_quantity.is.null");
+      return query;
+    };
+    const [catalog, legacy] = await Promise.all([
+      skuIds.length ? shape().in("sku_id", skuIds) : Promise.resolve({ data: [] as Offer[], error: null }),
+      beerIds.length ? shape().eq("origin", "legacy").in("beer_id", beerIds) : Promise.resolve({ data: [] as Offer[], error: null }),
+    ]);
+    const error = catalog.error ?? legacy.error;
+    if (error) throw new DataUnavailableError("offers", error.message);
+    return [...((catalog.data ?? []) as Offer[]), ...((legacy.data ?? []) as Offer[])];
+  },
+);
+
 export type OfferFilter = {
   beerSlug?: string;
   storeSlug?: string;
@@ -268,6 +295,21 @@ export async function getOffers(filter: OfferFilter = {}): Promise<Offer[]> {
   if (beerIds) {
     // Catalogue offers by the beers' SKUs; legacy deals (no SKU) by beer — that half of the view is tiny.
     const skuIds = await skuIdsOf(beerIds);
+
+    // MEASURED on production, 2026-11-22: Home spent 0.31 s and 260 KB here on EVERY render,
+    // for a set of beers that changes when somebody reorders their favourites — which is to
+    // say almost never. The rows are public (offers_feed is `select to anon using (true)`),
+    // so the only thing that made this per-request was the client it was read with.
+    //
+    // Cached only for the plain shape — a set of beers, nothing else. A store filter or an
+    // exclusion list would widen the key for callers that do not need it, and `topByValue`
+    // is applied below, after the merge, so it stays out of the key too.
+    if (!storeId && !filter.excludeBeerIds?.length) {
+      rows = await readOffersForBeers([...skuIds].sort(), [...beerIds].sort(), hideSamples(), filter.packsOnly === true);
+      if (filter.topByValue) rows = [...rows].sort(byValue).slice(0, filter.topByValue);
+      return decorate(rows);
+    }
+
     const [catalog, legacy] = await Promise.all([
       skuIds.length ? base().in("sku_id", skuIds) : Promise.resolve({ data: [] as Offer[], error: null }),
       base().eq("origin", "legacy").in("beer_id", beerIds),
@@ -308,12 +350,35 @@ export async function getRegularPrices(filter: { beerSlug?: string; storeSlug?: 
   return withPackaging((data ?? []) as RegularPrice[]);
 }
 
+/** The group offers a set of beers is eligible for — public rows, keyed by the sorted beers. */
+const readGroupOffersForBeers = cachedFeed(
+  "group-offers-for-beers",
+  async (beerIds: string[], hide: boolean): Promise<GroupOffer[]> => {
+    let query = publicReader().from("group_offers_feed").select("*");
+    if (hide) query = query.eq("is_sample", false);
+    const { data, error } = await query.overlaps("beer_ids", beerIds).order("per_unit_agorot");
+    if (error) throw new DataUnavailableError("group offers", error.message);
+    return (data ?? []) as GroupOffer[];
+  },
+);
+
 /**
  * "Any N of these for ₪X" offers (group_offers_feed, migration 0014): one row per chain promotion.
  * Filter by a beer (any of its packs is eligible) or a chain.
  */
 export async function getGroupOffers(filter: { beerSlug?: string; storeSlug?: string; beerIds?: string[] } = {}): Promise<GroupOffer[]> {
   if (filter.beerIds && filter.beerIds.length === 0) return [];
+
+  // MEASURED on production, 2026-11-22: 0.42 s on every Home render, and the slowest of the
+  // seven reads there, for rows that are the same for everybody who likes the same beers.
+  // Cached for the plain shape only, as the offers read above is.
+  if (filter.beerIds && !filter.beerSlug && !filter.storeSlug) {
+    const groups = await readGroupOffersForBeers([...filter.beerIds].sort(), hideSamples());
+    if (groups.length === 0) return groups;
+    const { packaging } = await getSkuIndex();
+    return groups.map((group) => ({ ...group, packs: group.packs.map((pack) => ({ ...pack, packaging: packaging[pack.sku_id] ?? null })) }));
+  }
+
   const supabase = await supabaseServer();
   let query = supabase.from("group_offers_feed").select("*");
   if (hideSamples()) query = query.eq("is_sample", false);
